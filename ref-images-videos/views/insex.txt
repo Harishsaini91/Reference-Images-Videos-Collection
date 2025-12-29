@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reference Collection</title>
+    <link rel="stylesheet" href="/style.css">
+    <style>
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+            background-color: #1e1e1e;
+            color: white;
+            text-align: center;
+        }
+        h1 {
+            margin-top: 10px;
+        }
+        form {
+            margin-bottom: 15px;
+        }
+        #container {
+            width: 100vw;
+            height: 80vh;
+            overflow: auto;
+            position: relative;
+            background: #232121;
+        }
+        .media-item {
+            position: absolute;
+            cursor: grab;
+            transition: transform 0.1s ease-in-out;
+            user-select: none;
+        }
+        img, video {
+            max-width: 200px;
+            max-height: 200px;
+            user-drag: none;
+            border-radius: 8px;
+        }
+        .delete-btn {
+            position: absolute;
+            top: -8px;
+            right: -8px;
+            background: red;
+            color: white;
+            border: none;
+            border-radius: 50%;
+            width: 24px;
+            height: 24px;
+            font-size: 14px;
+            font-weight: bold;
+            cursor: pointer;
+            opacity: 0.8;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .delete-btn:hover {
+            opacity: 1;
+        }
+    </style>
+</head>
+<body>
+    <h1>Reference Images/Videos Collection</h1>
+
+    <!-- Project Selection -->
+    <select id="projectSelector" onchange="changeProject()">
+        <% projects.forEach(project => { %>
+            <option value="<%= project %>" <%= project === selectedProject ? 'selected' : '' %>><%= project %></option>
+        <% }) %>
+    </select>
+    
+    <button onclick="createNewProject()">New Project</button>
+    <button onclick="deleteProject()">Delete Project</button>
+
+    <form action="/upload" method="POST" enctype="multipart/form-data">
+        <input type="file" name="files" multiple required>
+        <input type="hidden" name="projectTitle" id="projectTitleInput">
+        <button type="submit">Upload</button>
+    </form>
+    
+    <div id="container">
+        <% media.forEach(item => { %>
+            <div class="media-item" 
+                data-id="<%= item._id %>" 
+                style="top: <%= item.position.y  %>px; left: <%= item.position.x %>px; transform: scale(<%= item.scale || 1 %>);"
+                draggable="false">
+                
+                <% if (item.fileType === 'image') { %>
+                    <img src="/uploads/<%= item.filename %>" alt="Image">
+                <% } else { %>
+                    <video src="/uploads/<%= item.filename %>" controls></video>
+                <% } %>
+    
+                <button class="delete-btn" onclick="deleteMedia('<%= item._id %>')">×</button>
+            </div>
+        <% }); %>
+    </div>
+
+    <script>
+        // ✅ Set correct project in form & localStorage on load
+        document.addEventListener("DOMContentLoaded", () => {
+            let savedProject = localStorage.getItem("currentProject");
+            let selector = document.getElementById("projectSelector");
+            let projectInput = document.getElementById("projectTitleInput");
+
+            if (savedProject) {
+                selector.value = savedProject;
+                projectInput.value = savedProject;
+            } else {
+                localStorage.setItem("currentProject", selector.value);
+                projectInput.value = selector.value;
+            }
+        });
+
+        function changeProject() {
+            let selectedProject = document.getElementById("projectSelector").value;
+            localStorage.setItem("currentProject", selectedProject);
+            window.location.href = `/?project=${encodeURIComponent(selectedProject)}`;
+        }
+
+        async function createNewProject() {
+            let title = prompt("Enter new project title:");
+            if (title) {
+                let res = await fetch("/create-project", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ projectTitle: title })
+                });
+
+                let data = await res.json();
+                if (data.success) {
+                    localStorage.setItem("currentProject", title); 
+                    window.location.href = `/?project=${encodeURIComponent(title)}`;
+                }
+            }
+        }
+
+        async function deleteProject() {
+            let selectedProject = document.getElementById("projectSelector").value;
+            if (confirm(`Are you sure you want to delete project "${selectedProject}"?`)) {
+                await fetch('/delete-project', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ projectTitle: selectedProject })
+                });
+                localStorage.removeItem("currentProject");
+                window.location.href = "/";
+            }
+        }
+
+        async function deleteMedia(id) {
+            await fetch(`/delete/${id}`, { method: 'POST' });
+            document.querySelector(`.media-item[data-id="${id}"]`).remove();
+        }
+
+        // ✅ Improved Drag & Zoom handling
+        document.querySelectorAll('.media-item').forEach(item => {
+            let id = item.getAttribute('data-id');
+            let storedData = localStorage.getItem(`media-${id}`);
+            if (storedData) {
+                let { x, y, scale } = JSON.parse(storedData);
+                item.style.left = `${x}px`;
+                item.style.top = `${y}px`;
+                item.style.transform = `scale(${scale})`;
+            }
+
+            let isDragging = false, offsetX = 0, offsetY = 0;
+
+            item.addEventListener('pointerdown', (e) => {
+                isDragging = true;
+                offsetX = e.clientX - item.offsetLeft;
+                offsetY = e.clientY - item.offsetTop;
+                item.style.cursor = "grabbing";
+
+                function moveHandler(e) {
+                    if (!isDragging) return;
+                    let x = e.clientX - offsetX;
+                    let y = e.clientY - offsetY;
+                    item.style.left = `${x}px`;
+                    item.style.top = `${y}px`;
+                    localStorage.setItem(`media-${id}`, JSON.stringify({ x, y, scale: getScale(item) }));
+                }
+
+                function upHandler() {
+                    isDragging = false;
+                    item.style.cursor = "grab";
+                    document.removeEventListener('pointermove', moveHandler);
+                    document.removeEventListener('pointerup', upHandler);
+                }
+
+                document.addEventListener('pointermove', moveHandler);
+                document.addEventListener('pointerup', upHandler);
+            });
+
+            item.addEventListener('wheel', (e) => {
+                e.preventDefault();
+                let currentScale = getScale(item);
+                let newScale = e.deltaY > 0 ? currentScale * 0.9 : currentScale * 1.1;
+                item.style.transform = `scale(${newScale})`;
+                localStorage.setItem(`media-${id}`, JSON.stringify({ x: item.offsetLeft, y: item.offsetTop, scale: newScale }));
+            });
+
+            function getScale(element) {
+                let transform = window.getComputedStyle(element).transform;
+                return transform !== "none" ? parseFloat(transform.split("(")[1].split(",")[0]) : 1;
+            }
+        });
+    </script>
+</body>
+</html>
